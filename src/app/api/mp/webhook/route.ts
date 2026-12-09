@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { crearClientePublico } from "@/lib/supabase/publico";
-import { firmaWebhookValida, obtenerPago, tokenDelNegocio } from "@/lib/mp";
+import { firmaWebhookValida, manifiestoFirma, obtenerPago, tokenDelNegocio } from "@/lib/mp";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +35,11 @@ export async function POST(request: NextRequest) {
         dataId,
         dataIdEnUrl: dataIdUrl !== null,
       });
+      // DIAGNÓSTICO TEMPORAL (9/12): texto firmado y v1 recibido, para
+      // comparar localmente contra la clave de .env.local con
+      // "Claude outputs/verificar-firma.mjs". Sacar cuando se resuelva.
+      const { manifiesto, v1 } = manifiestoFirma(firma, request.headers.get("x-request-id"), dataIdUrl);
+      console.warn("[mp webhook] diagnóstico firma", JSON.stringify({ manifiesto, v1 }));
     }
   } else {
     console.warn("[mp webhook] aviso sin x-signature", { tipo, dataId });

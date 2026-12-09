@@ -394,6 +394,27 @@ export async function obtenerPago(accessToken: string, pagoId: string): Promise<
 }
 
 // ── Firma de webhooks ───────────────────────────────────────────────────
+// Arma el texto que firma MP (doc oficial). Separado para poder loguearlo
+// cuando la firma no coincide: no tiene secretos (ids y un timestamp), y v1
+// es un HMAC que no permite recuperar la clave.
+export function manifiestoFirma(
+  xSignature: string,
+  xRequestId: string | null,
+  dataId: string | null,
+): { ts: string | undefined; v1: string | undefined; manifiesto: string } {
+  const partes = Object.fromEntries(
+    xSignature.split(",").map((p) => {
+      const [k, ...v] = p.trim().split("=");
+      return [k, v.join("=")];
+    }),
+  );
+  let manifiesto = "";
+  if (dataId) manifiesto += `id:${/[A-Z]/.test(dataId) ? dataId.toLowerCase() : dataId};`;
+  if (xRequestId) manifiesto += `request-id:${xRequestId};`;
+  manifiesto += `ts:${partes.ts};`;
+  return { ts: partes.ts, v1: partes.v1, manifiesto };
+}
+
 export function firmaWebhookValida(
   xSignature: string,
   xRequestId: string | null,
