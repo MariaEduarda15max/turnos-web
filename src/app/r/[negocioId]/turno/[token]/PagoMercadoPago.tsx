@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { initMercadoPago, Payment } from "@mercadopago/sdk-react";
+import type { IPaymentFormData } from "@mercadopago/sdk-react/esm/bricks/payment/type";
 import { pagarTurno } from "./actions";
 
 // Formulario de pago oficial de Mercado Pago (Payment Brick) dentro de la
@@ -53,27 +54,40 @@ export default function PagoMercadoPago({
     [preferenciaId],
   );
 
+  // Callbacks estables: el componente de MP vuelve a montar el Brick cada
+  // vez que cambia onSubmit/onError (están en las dependencias de su
+  // useEffect), y eso borraría lo que el cliente ya cargó.
+  const onSubmit = useCallback(
+    async ({ selectedPaymentMethod, formData }: IPaymentFormData) => {
+      console.info("[pago] envío del Brick:", selectedPaymentMethod);
+      // Con tarjeta el Brick entrega un token. Sin token (Cuenta de Mercado
+      // Pago), el Brick sigue solo con la preferencia y vuelve por
+      // back_urls + webhook. Se mira el token y no el nombre del medio
+      // porque la doc y los tipos no coinciden en cómo se llama.
+      if (!formData?.token) return;
+
+      setMensaje(null);
+      const resultado = await pagarTurno(token, formData);
+      console.info("[pago] resultado:", resultado.estado);
+      if (resultado.estado === "confirmado") {
+        router.refresh();
+        return;
+      }
+      setMensaje(resultado.mensaje);
+      // Rechazado o error: el Brick vuelve a quedar listo para otro intento.
+      throw new Error(resultado.mensaje);
+    },
+    [token, router],
+  );
+  const onError = useCallback((error: unknown) => console.error("[pago] Brick:", error), []);
+
   return (
     <div className="space-y-3">
       <Payment
         initialization={initialization}
         customization={customization}
-        onSubmit={async ({ selectedPaymentMethod, formData }) => {
-          // "Cuenta de Mercado Pago" la resuelve el Brick con la preferencia
-          // (el cliente sigue en MP y vuelve por back_urls + webhook).
-          if (!["creditCard", "debitCard", "prepaidCard"].includes(selectedPaymentMethod)) return;
-
-          setMensaje(null);
-          const resultado = await pagarTurno(token, formData);
-          if (resultado.estado === "confirmado") {
-            router.refresh();
-            return;
-          }
-          setMensaje(resultado.mensaje);
-          // Rechazado o error: el Brick vuelve a quedar listo para otro intento.
-          throw new Error(resultado.mensaje);
-        }}
-        onError={(error) => console.error("[pago] Brick:", error)}
+        onSubmit={onSubmit}
+        onError={onError}
       />
       {mensaje && <p className="text-arcilla-600 text-sm">{mensaje}</p>}
     </div>
