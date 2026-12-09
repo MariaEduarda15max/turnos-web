@@ -219,6 +219,12 @@ export async function crearPreferencia(
     expires: true,
     expiration_date_from: fechaMp(new Date()),
     expiration_date_to: fechaMp(datos.venceEn),
+    // Prueba 9/12: con el token OAuth MP marca el cobro como marketplace
+    // ("MP-MKT-<app>") aunque no haya marketplace_fee, y en Uruguay eso
+    // deja solo "dinero en cuenta". La API de preferencias acepta el campo
+    // marketplace (su ejemplo usa "NONE"): se fuerza para pedir un cobro
+    // normal. A confirmar en sandbox: si el checkout ofrece Tarjeta.
+    marketplace: "NONE",
     // SIN marketplace_fee a propósito (aunque sea 0): con ese campo el
     // cobro sale en modo marketplace ("MP-MKT-…") y en Uruguay Checkout Pro
     // solo ofrece dinero en cuenta — ni tarjeta ni efectivo (verificado en
