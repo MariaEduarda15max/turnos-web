@@ -187,7 +187,7 @@ export async function tokenDelNegocio(
   return { accessToken: nuevo.access_token, mpUserId: String(nuevo.user_id ?? cuenta.mp_user_id) };
 }
 
-// ── Preferencias (Checkout Pro) ─────────────────────────────────────────
+// ── Preferencias (solo para la opción "Cuenta de Mercado Pago") ─────────────────────────────────────────
 // MP pide fechas con offset ("2026-11-02T21:30:00.000-03:00"). Uruguay no
 // tiene horario de verano, así que el offset es fijo.
 function fechaMp(fecha: Date): string {
@@ -219,17 +219,12 @@ export async function crearPreferencia(
     expires: true,
     expiration_date_from: fechaMp(new Date()),
     expiration_date_to: fechaMp(datos.venceEn),
-    // Prueba 9/12: con el token OAuth MP marca el cobro como marketplace
-    // ("MP-MKT-<app>") aunque no haya marketplace_fee, y en Uruguay eso
-    // deja solo "dinero en cuenta". La API de preferencias acepta el campo
-    // marketplace (su ejemplo usa "NONE"): se fuerza para pedir un cobro
-    // normal. A confirmar en sandbox: si el checkout ofrece Tarjeta.
-    marketplace: "NONE",
-    // SIN marketplace_fee a propósito (aunque sea 0): con ese campo el
-    // cobro sale en modo marketplace ("MP-MKT-…") y en Uruguay Checkout Pro
-    // solo ofrece dinero en cuenta — ni tarjeta ni efectivo (verificado en
-    // sandbox el 25/11/2026). La comisión de la plataforma es 0 igual: el
-    // ingreso es la suscripción (etapa 3).
+    // SIN marketplace_fee: con ese campo (o simplemente con el token
+    // OAuth) MP marca el cobro como marketplace y en Uruguay Checkout Pro
+    // solo ofrece dinero en cuenta (verificado en sandbox 25/11 y 9/12;
+    // marketplace: "NONE" tampoco lo cambia). Por eso esta preferencia ya
+    // NO es el checkout principal: solo alimenta la opción "Cuenta de
+    // Mercado Pago" del Payment Brick. Las tarjetas van por crearPagoTarjeta().
     ...(datos.emailPagador ? { payer: { email: datos.emailPagador } } : {}),
   };
 
@@ -248,6 +243,128 @@ export async function crearPreferencia(
   const linkPago = json.init_point ?? json.sandbox_init_point;
   if (!linkPago) throw new Error("MP no devolvió link de pago");
   return { id: String(json.id), linkPago };
+}
+
+// ── Pagos con tarjeta (Checkout API + Payment Brick) ───────────────────
+// Verificado en sandbox UY el 9/12/2026: POST /v1/payments con el token
+// OAuth del negocio y una tarjeta tokenizada con SU public_key → approved
+// (credit_card). A diferencia de Checkout Pro, acá sí entran tarjetas.
+
+// Lo que el Payment Brick entrega en onSubmit para tarjetas (solo los
+// campos que usamos). Llega del navegador: se valida antes de usarlo.
+export type FormularioTarjeta = {
+  token: string;
+  payment_method_id: string;
+  issuer_id?: string | number | null;
+  installments: number;
+  payer: { email: string; identification?: { type: string; number: string } | null };
+};
+
+export function esFormularioTarjeta(x: unknown): x is FormularioTarjeta {
+  const f = x as FormularioTarjeta;
+  return (
+    !!f &&
+    typeof f.token === "string" && f.token.length > 0 && f.token.length < 200 &&
+    typeof f.payment_method_id === "string" && f.payment_method_id.length < 50 &&
+    Number.isInteger(f.installments) && f.installments >= 1 && f.installments <= 36 &&
+    typeof f.payer?.email === "string" && f.payer.email.length < 200
+  );
+}
+
+export type ResultadoPagoTarjeta =
+  | { ok: true; id: string; status: string; statusDetail: string; monto: number; moneda: string }
+  | { ok: false; mensaje: string };
+
+export async function crearPagoTarjeta(
+  accessToken: string,
+  datos: { negocioId: string; turnoId: string; descripcion: string; monto: number; form: FormularioTarjeta },
+): Promise<ResultadoPagoTarjeta> {
+  const { form } = datos;
+  const cuerpo = {
+    // El monto lo pone el servidor, nunca el navegador.
+    transaction_amount: datos.monto,
+    token: form.token,
+    description: datos.descripcion,
+    installments: form.installments,
+    payment_method_id: form.payment_method_id,
+    ...(form.issuer_id ? { issuer_id: Number(form.issuer_id) } : {}),
+    payer: {
+      email: form.payer.email,
+      ...(form.payer.identification?.number ? { identification: form.payer.identification } : {}),
+    },
+    external_reference: `turno:${datos.turnoId}`,
+    notification_url: `${SITIO_URL}/api/mp/webhook?negocio=${datos.negocioId}`,
+    // Aprobado o rechazado en el momento, sin "en proceso": la reserva se
+    // retiene solo 15 minutos y no puede quedar colgada de una revisión.
+    binary_mode: true,
+  };
+
+  const respuesta = await fetch(`${API}/v1/payments`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+      // Mismo turno + misma tarjeta tokenizada = mismo pago: si el envío se
+      // repite (doble clic, reintento de red), MP no cobra dos veces.
+      "X-Idempotency-Key": createHash("sha256").update(`${datos.turnoId}:${form.token}`).digest("hex"),
+    },
+    body: JSON.stringify(cuerpo),
+    cache: "no-store",
+  });
+  const json = await respuesta.json().catch(() => null);
+
+  if (!respuesta.ok || !json?.id) {
+    // 4xx típicos: email del pagador no admitido (4390), datos inválidos.
+    // No se loguea el cuerpo enviado (trae el token de la tarjeta).
+    const causas = Array.isArray(json?.cause)
+      ? json.cause.map((c: { code?: unknown; description?: unknown }) => `${c.code}: ${c.description}`).join("; ")
+      : "";
+    console.error(`[mp pago] /v1/payments respondió ${respuesta.status}: ${json?.message ?? "sin detalle"} ${causas}`);
+    return { ok: false, mensaje: "Mercado Pago no pudo procesar el pago. Revisá los datos o probá con otro medio." };
+  }
+
+  return {
+    ok: true,
+    id: String(json.id),
+    status: String(json.status),
+    statusDetail: String(json.status_detail ?? ""),
+    monto: Number(json.transaction_amount),
+    moneda: String(json.currency_id ?? "UYU"),
+  };
+}
+
+// Texto para el cliente según el status_detail de un pago rechazado.
+export function motivoRechazo(statusDetail: string): string {
+  const motivos: Record<string, string> = {
+    cc_rejected_insufficient_amount: "La tarjeta no tiene fondos suficientes.",
+    cc_rejected_bad_filled_security_code: "El código de seguridad no es correcto.",
+    cc_rejected_bad_filled_date: "La fecha de vencimiento no es correcta.",
+    cc_rejected_bad_filled_card_number: "El número de tarjeta no es correcto.",
+    cc_rejected_bad_filled_other: "Hay un dato de la tarjeta mal cargado.",
+    cc_rejected_call_for_authorize: "Tenés que autorizar el pago con el emisor de tu tarjeta.",
+    cc_rejected_card_disabled: "La tarjeta no está habilitada. Llamá al emisor para activarla.",
+    cc_rejected_duplicated_payment: "Ya hiciste un pago por este mismo monto. Si necesitás pagar de nuevo, usá otra tarjeta.",
+    cc_rejected_max_attempts: "Llegaste al límite de intentos. Probá con otra tarjeta.",
+    cc_rejected_high_risk: "El pago fue rechazado por seguridad. Probá con otro medio.",
+  };
+  return motivos[statusDetail] ?? "El pago fue rechazado. Probá con otra tarjeta u otro medio.";
+}
+
+// Lo que necesita la página del turno para mostrar el Payment Brick.
+// La public_key es pública por diseño (se usa en el navegador).
+export async function datosParaPagar(
+  negocioId: string,
+  servicioId: string,
+): Promise<{ monto: number; esSena: boolean; publicKey: string } | null> {
+  const cobro = await cobroOnline(negocioId, servicioId);
+  if (!cobro) return null;
+  const { data: cuenta } = await crearClientePublico()
+    .from("mp_cuentas")
+    .select("public_key")
+    .eq("negocio_id", negocioId)
+    .maybeSingle();
+  if (!cuenta?.public_key) return null;
+  return { monto: cobro.monto, esSena: cobro.esSena, publicKey: cuenta.public_key };
 }
 
 export type PagoMp = {

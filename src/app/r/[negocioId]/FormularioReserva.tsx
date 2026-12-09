@@ -23,7 +23,7 @@ export default function FormularioReserva({
   const [estado, accion, cargando] = useActionState(reservarTurno, estadoInicial);
   const [horaElegida, setHoraElegida] = useState<string | null>(null);
 
-  // Reserva retenida: directo a pagar en Mercado Pago.
+  // Reserva retenida: a la página del turno, donde está el formulario de pago.
   useEffect(() => {
     if (estado.linkPago) window.location.assign(estado.linkPago);
   }, [estado.linkPago]);
@@ -31,7 +31,7 @@ export default function FormularioReserva({
   if (estado.linkPago && estado.tokenAcceso) {
     return (
       <div className="rounded-lg border border-bosque-100 bg-white p-5 space-y-3">
-        <p className="text-bosque-800">Te estamos llevando a Mercado Pago…</p>
+        <p className="text-bosque-800">Te estamos llevando al pago…</p>
         <p className="text-bosque-600 text-sm">
           Guardamos el horario por 15 minutos. Si no se abre solo,{" "}
           <a href={estado.linkPago} className="text-arcilla-600 hover:underline">

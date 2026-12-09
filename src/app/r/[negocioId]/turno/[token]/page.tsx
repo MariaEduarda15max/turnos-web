@@ -6,6 +6,9 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import BotonCancelar from "./BotonCancelar";
 import FormularioReprogramar from "./FormularioReprogramar";
+import PagoMercadoPago from "./PagoMercadoPago";
+import { datosParaPagar } from "@/lib/mp";
+import { formatearMonto } from "@/lib/dinero";
 
 type Props = {
   params: Promise<{ negocioId: string; token: string }>;
@@ -30,7 +33,7 @@ export default async function TurnoPage({ params, searchParams }: Props) {
 
   const { data: turno } = await supabase
     .from("turnos")
-    .select("id, inicio, estado, expira_en, link_pago, servicio_id, servicios(nombre, duracion_min)")
+    .select("id, inicio, estado, expira_en, link_pago, mp_preferencia_id, servicio_id, servicios(nombre, duracion_min), clientes(email)")
     .eq("token_acceso", token)
     .eq("negocio_id", negocioId) // el token tiene que pertenecer a ESTE negocio
     .maybeSingle();
@@ -47,6 +50,11 @@ export default async function TurnoPage({ params, searchParams }: Props) {
   const retencionVencida =
     (turno.estado === "pendiente_pago" && !retencionVigente) ||
     (turno.estado === "cancelado" && !!turno.expira_en);
+
+  // Monto y public_key para el formulario de pago (se recalculan en el
+  // servidor al cobrar: esto es solo para mostrar).
+  const pago = retencionVigente ? await datosParaPagar(negocioId, turno.servicio_id) : null;
+  const cliente = turno.clientes as unknown as { email: string | null } | null;
 
   return (
     <main className="min-h-screen px-6 py-10 max-w-md mx-auto">
@@ -81,7 +89,22 @@ export default async function TurnoPage({ params, searchParams }: Props) {
               ? "Tu pago está en proceso. Te confirmamos el turno apenas Mercado Pago lo apruebe."
               : `Para confirmar el turno falta el pago. Lo guardamos hasta las ${horaMontevideo(new Date(turno.expira_en!))}.`}
           </p>
-          {turno.link_pago && estadoVueltaMp !== "pending" && estadoVueltaMp !== "in_process" && (
+          {estadoVueltaMp !== "pending" && estadoVueltaMp !== "in_process" && pago && (
+            <>
+              <p className="text-bosque-700 text-sm">
+                {pago.esSena ? "Seña" : "Total"}: <strong>{formatearMonto(pago.monto)}</strong>
+              </p>
+              <PagoMercadoPago
+                token={token}
+                publicKey={pago.publicKey}
+                monto={pago.monto}
+                preferenciaId={turno.mp_preferencia_id}
+                emailCliente={cliente?.email ?? null}
+              />
+            </>
+          )}
+          {/* Respaldo: si no hay datos para el formulario, el link de MP. */}
+          {estadoVueltaMp !== "pending" && estadoVueltaMp !== "in_process" && !pago && turno.link_pago && (
             <a
               href={turno.link_pago}
               className="inline-block rounded-md bg-bosque-800 text-white px-4 py-2 text-sm font-medium hover:bg-bosque-900 transition-colors"

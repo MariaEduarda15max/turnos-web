@@ -8,7 +8,8 @@ import { cobroOnline, crearPreferencia, SITIO_URL, tokenDelNegocio } from "@/lib
 export type EstadoReserva = {
   error: string | null;
   tokenAcceso: string | null;
-  // Si hay que pagar: a dónde mandar al cliente (Checkout Pro de MP).
+  // Si hay que pagar: la página del turno, donde está el formulario de pago
+  // (Payment Brick de Mercado Pago).
   linkPago: string | null;
 };
 
@@ -141,13 +142,23 @@ export async function reservarTurno(
 
   if (!cobro) return { error: null, tokenAcceso: turno.token_acceso, linkPago: null };
 
-  // Hay que cobrar: preferencia de Checkout Pro con el token DEL NEGOCIO
-  // (la plata va a su cuenta). Si MP falla, se borra la reserva retenida
-  // para no dejar el horario bloqueado 15 minutos por nada.
-  try {
-    const token = await tokenDelNegocio(negocioId);
-    if (!token) throw new Error("El negocio no tiene Mercado Pago conectado");
+  // Hay que cobrar: el cliente paga en la página del turno (Payment Brick,
+  // tarjeta con el token DEL NEGOCIO: la plata va a su cuenta). Acá solo
+  // se crea la preferencia que usa la opción "Cuenta de Mercado Pago" del
+  // Brick. Si eso falla, igual se puede pagar con tarjeta: no se cancela.
+  // Lo que sí corta es no tener token: sin él no hay forma de cobrar, y se
+  // borra la reserva retenida para no bloquear el horario 15 min por nada.
+  const urlTurno = `${SITIO_URL}/r/${negocioId}/turno/${turno.token_acceso}`;
+  const token = await tokenDelNegocio(negocioId).catch((e) => {
+    console.error("[reserva] token de MP:", e instanceof Error ? e.message : e);
+    return null;
+  });
+  if (!token) {
+    await supabase.from("turnos").delete().eq("id", turno.id).eq("estado", "pendiente_pago");
+    return { ...estadoInicial, error: "No se pudo iniciar el pago. Probá de nuevo en un momento." };
+  }
 
+  try {
     const preferencia = await crearPreferencia(token.accessToken, {
       negocioId,
       turnoId: turno.id,
@@ -155,18 +166,15 @@ export async function reservarTurno(
       monto: cobro.monto,
       emailPagador: email || null,
       venceEn,
-      urlVuelta: `${SITIO_URL}/r/${negocioId}/turno/${turno.token_acceso}`,
+      urlVuelta: urlTurno,
     });
-
     await supabase
       .from("turnos")
       .update({ mp_preferencia_id: preferencia.id, link_pago: preferencia.linkPago })
       .eq("id", turno.id);
-
-    return { error: null, tokenAcceso: turno.token_acceso, linkPago: preferencia.linkPago };
   } catch (e) {
-    console.error("[reserva] no se pudo crear el pago:", e instanceof Error ? e.message : e);
-    await supabase.from("turnos").delete().eq("id", turno.id).eq("estado", "pendiente_pago");
-    return { ...estadoInicial, error: "No se pudo iniciar el pago. Probá de nuevo en un momento." };
+    console.error("[reserva] preferencia (opción cuenta MP):", e instanceof Error ? e.message : e);
   }
+
+  return { error: null, tokenAcceso: turno.token_acceso, linkPago: `/r/${negocioId}/turno/${turno.token_acceso}` };
 }
