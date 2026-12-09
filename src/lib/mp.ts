@@ -313,6 +313,13 @@ export async function crearPagoTarjeta(
   });
   const json = await respuesta.json().catch(() => null);
 
+  if (respuesta.status >= 500) {
+    // Falla de MP (en sandbox, 9/12: titular OTHE devolvió 500
+    // internal_error). La tarjeta tokenizada ya no sirve: hay que reintentar.
+    console.error(`[mp pago] /v1/payments respondió ${respuesta.status}: ${json?.message ?? "sin detalle"}`);
+    return { ok: false, mensaje: "Mercado Pago tuvo un problema con el pago. Recargá la página en un minuto: si el turno no figura confirmado, probá de nuevo." };
+  }
+
   if (!respuesta.ok || !json?.id) {
     // 4xx típicos: email del pagador no admitido (4390), datos inválidos.
     // No se loguea el cuerpo enviado (trae el token de la tarjeta).

@@ -136,9 +136,13 @@ export default async function TurnosPage({
               {delDia.map((t) => {
                 const inicio = new Date(t.inicio);
                 const fin = new Date(inicio.getTime() + t.duracion_min * 60_000);
-                // Retención vencida que la limpieza todavía no pasó a cancelado.
+                // Reserva que venció sin pago: todavía pendiente con la hora
+                // pasada, o ya liberada por la limpieza (cancelado con
+                // expira_en; una cancelación normal no tiene expira_en, y al
+                // confirmarse un pago expira_en vuelve a null).
                 const vencido =
-                  t.estado === "pendiente_pago" && !!t.expira_en && new Date(t.expira_en) <= ahora;
+                  (t.estado === "pendiente_pago" && !!t.expira_en && new Date(t.expira_en) <= ahora) ||
+                  (t.estado === "cancelado" && !!t.expira_en);
                 const etiqueta = vencido
                   ? { texto: "Venció sin pago", clase: "border border-arcilla-400 text-arcilla-600" }
                   : ETIQUETA_ESTADO[t.estado];

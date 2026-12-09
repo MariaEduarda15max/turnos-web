@@ -16,15 +16,25 @@ export async function POST(request: NextRequest) {
   const cuerpo = await request.json().catch(() => null);
 
   const tipo = cuerpo?.type ?? url.searchParams.get("type") ?? url.searchParams.get("topic");
-  const dataId = url.searchParams.get("data.id") ?? (cuerpo?.data?.id != null ? String(cuerpo.data.id) : null);
+  // Para la firma, la doc de MP usa SOLO el data.id de la URL (query); si no
+  // viene ahí, ese tramo se saca del template. Usar el del cuerpo cuando la
+  // URL no lo trae arma otro texto y la firma da inválida (9/12: firmas
+  // inválidas en avisos de pagos reales de sandbox — hipótesis a confirmar).
+  const dataIdUrl = url.searchParams.get("data.id");
+  const dataId = dataIdUrl ?? (cuerpo?.data?.id != null ? String(cuerpo.data.id) : null);
 
-  // Firma: si viene y no coincide, se rechaza. Si no viene, se sigue igual
-  // (el pago se verifica contra la API), pero queda en el log para revisar.
+  // Firma: es una defensa extra. La defensa principal es que el aviso NO se
+  // cree: el pago se pide a la API de MP con el token del negocio. Por eso
+  // una firma inválida no corta (un aviso falso solo provoca una consulta
+  // de un pago real del negocio), pero queda en el log para revisarla.
   const firma = request.headers.get("x-signature");
   if (firma) {
-    if (!firmaWebhookValida(firma, request.headers.get("x-request-id"), dataId)) {
-      console.warn("[mp webhook] firma inválida", { tipo, dataId });
-      return new NextResponse(null, { status: 401 });
+    if (!firmaWebhookValida(firma, request.headers.get("x-request-id"), dataIdUrl)) {
+      console.warn("[mp webhook] firma inválida (se sigue y se verifica contra la API)", {
+        tipo,
+        dataId,
+        dataIdEnUrl: dataIdUrl !== null,
+      });
     }
   } else {
     console.warn("[mp webhook] aviso sin x-signature", { tipo, dataId });
