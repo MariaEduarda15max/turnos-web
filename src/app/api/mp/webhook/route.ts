@@ -38,7 +38,10 @@ export async function POST(request: NextRequest) {
         tipo,
         dataId,
         dataIdEnUrl: dataIdUrl !== null,
+        conNegocioEnUrl: url.searchParams.has("negocio"),
       });
+    } else {
+      console.info("[mp webhook] firma válida", { tipo, dataId, conNegocioEnUrl: url.searchParams.has("negocio") });
     }
   } else {
     console.warn("[mp webhook] aviso sin x-signature", { tipo, dataId });
@@ -66,7 +69,7 @@ export async function POST(request: NextRequest) {
     negocioId = data?.negocio_id ?? null;
   }
   if (!negocioId) {
-    console.warn("[mp webhook] no se pudo ubicar el negocio", { dataId });
+    console.warn("[mp webhook] no se pudo ubicar el negocio", { dataId, userId: cuerpo?.user_id ?? null });
     return ok();
   }
 

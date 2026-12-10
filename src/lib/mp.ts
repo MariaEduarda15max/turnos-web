@@ -187,6 +187,19 @@ export async function tokenDelNegocio(
   return { accessToken: nuevo.access_token, mpUserId: String(nuevo.user_id ?? cuenta.mp_user_id) };
 }
 
+// ── A dónde avisa MP ────────────────────────────────────────────────────
+// Con notification_url, MP avisa a esa URL (tiene prioridad sobre la del
+// panel) y el ?negocio= ubica al vendedor. Pero esos avisos llegan con una
+// firma que no valida con ninguna clave de la app (verificado 9/12). Sin
+// notification_url, MP avisa al webhook configurado en el panel, que es el
+// método recomendado y firmado; el negocio se ubica por el user_id del
+// aviso. EXPERIMENTO 10/12: MP_NOTIFICATION_URL=false en Vercel apaga la
+// notification_url para ver si así llegan los avisos y si la firma valida.
+function urlNotificacion(negocioId: string): { notification_url?: string } {
+  if (process.env.MP_NOTIFICATION_URL === "false") return {};
+  return { notification_url: `${SITIO_URL}/api/mp/webhook?negocio=${negocioId}` };
+}
+
 // ── Preferencias (solo para la opción "Cuenta de Mercado Pago") ─────────────────────────────────────────
 // MP pide fechas con offset ("2026-11-02T21:30:00.000-03:00"). Uruguay no
 // tiene horario de verano, así que el offset es fijo.
@@ -211,8 +224,7 @@ export async function crearPreferencia(
       { id: datos.turnoId, title: datos.titulo, quantity: 1, unit_price: datos.monto, currency_id: "UYU" },
     ],
     external_reference: `turno:${datos.turnoId}`,
-    // ?negocio= para ubicar al vendedor sin depender del user_id del aviso.
-    notification_url: `${SITIO_URL}/api/mp/webhook?negocio=${datos.negocioId}`,
+    ...urlNotificacion(datos.negocioId),
     back_urls: { success: datos.urlVuelta, pending: datos.urlVuelta, failure: datos.urlVuelta },
     auto_return: "approved",
     // El link de pago muere junto con la reserva retenida.
@@ -293,7 +305,7 @@ export async function crearPagoTarjeta(
       ...(form.payer.identification?.number ? { identification: form.payer.identification } : {}),
     },
     external_reference: `turno:${datos.turnoId}`,
-    notification_url: `${SITIO_URL}/api/mp/webhook?negocio=${datos.negocioId}`,
+    ...urlNotificacion(datos.negocioId),
     // Aprobado o rechazado en el momento, sin "en proceso": la reserva se
     // retiene solo 15 minutos y no puede quedar colgada de una revisión.
     binary_mode: true,
