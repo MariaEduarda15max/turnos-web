@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { crearClientePublico } from "@/lib/supabase/publico";
-import { firmaWebhookValida, manifiestoFirma, obtenerPago, tokenDelNegocio } from "@/lib/mp";
+import { firmaWebhookValida, obtenerPago, tokenDelNegocio } from "@/lib/mp";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +23,10 @@ export async function POST(request: NextRequest) {
   const dataIdUrl = url.searchParams.get("data.id");
   const dataId = dataIdUrl ?? (cuerpo?.data?.id != null ? String(cuerpo.data.id) : null);
 
+  // Verificado 9/12 en sandbox: los avisos que llegan por la notification_url
+  // de pagos creados con el token OAuth del negocio NO validan ni con la
+  // clave secreta de .env.local ni con la que muestra hoy MP Developers
+  // (mismo texto firmado que indica la doc). Causa sin confirmar.
   // Firma: es una defensa extra. La defensa principal es que el aviso NO se
   // cree: el pago se pide a la API de MP con el token del negocio. Por eso
   // una firma inválida no corta (un aviso falso solo provoca una consulta
@@ -35,11 +39,6 @@ export async function POST(request: NextRequest) {
         dataId,
         dataIdEnUrl: dataIdUrl !== null,
       });
-      // DIAGNÓSTICO TEMPORAL (9/12): texto firmado y v1 recibido, para
-      // comparar localmente contra la clave de .env.local con
-      // "Claude outputs/verificar-firma.mjs". Sacar cuando se resuelva.
-      const { manifiesto, v1 } = manifiestoFirma(firma, request.headers.get("x-request-id"), dataIdUrl);
-      console.warn("[mp webhook] diagnóstico firma", JSON.stringify({ manifiesto, v1 }));
     }
   } else {
     console.warn("[mp webhook] aviso sin x-signature", { tipo, dataId });
